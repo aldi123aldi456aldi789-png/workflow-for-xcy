@@ -37,6 +37,10 @@ jobs:
       - name: Extract
         run: unzip -q project.zip -d app
 
+      - name: Kosongkan disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
