@@ -2,6 +2,12 @@ name: setup-sdk
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: all atau daftar module dipisah koma (flutter,sdk,native,java,kotlin)
+        required: false
+        default: all
+        type: string
 
 permissions:
   contents: write
@@ -22,6 +28,7 @@ jobs:
           df -h /
 
       - name: Flutter 3.32.8
+        if: always() && (inputs.only == 'all' || contains(inputs.only, 'flutter'))
         id: flutter
         shell: bash
         run: |
@@ -47,6 +54,7 @@ jobs:
           gh release upload "$TAG" eror-flutter.txt --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Sdk (Android NDK 28.2.13676358)
+        if: always() && (inputs.only == 'all' || contains(inputs.only, 'sdk'))
         id: sdk
         shell: bash
         run: |
@@ -72,6 +80,7 @@ jobs:
           gh release upload "$TAG" eror-sdk.txt --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Android Native (platform 35 + build-tools 35.0.0)
+        if: always() && (inputs.only == 'all' || contains(inputs.only, 'native'))
         id: native
         shell: bash
         run: |
@@ -99,12 +108,14 @@ jobs:
           gh release upload "$TAG" eror-native.txt --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Java 17
+        if: always() && (inputs.only == 'all' || contains(inputs.only, 'java'))
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Java 17 (verifikasi & tandai)
+        if: always() && (inputs.only == 'all' || contains(inputs.only, 'java'))
         id: java
         shell: bash
         run: |
@@ -130,6 +141,7 @@ jobs:
           gh release upload "$TAG" eror-java.txt --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Kotlin 2.4.20 (isi cache Gradle)
+        if: always() && (inputs.only == 'all' || contains(inputs.only, 'kotlin'))
         id: kotlin
         shell: bash
         run: |
