@@ -49,14 +49,22 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
           df -h /
 
-      - name: Ambil Flutter SDK & NDK dari repo
-        run: |
-          gh release download "$SDK_TAG" -p flutter-sdk.tar.gz -p android-ndk.tar.gz --dir /tmp/sdk --repo "$GITHUB_REPOSITORY"
-          tar -xzf /tmp/sdk/flutter-sdk.tar.gz -C "$HOME"
-          mkdir -p "$ANDROID_HOME/ndk"
-          tar -xzf /tmp/sdk/android-ndk.tar.gz -C "$ANDROID_HOME/ndk"
-          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
-          rm -rf /tmp/sdk
+      - name: Restore Flutter SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/flutter
+          key: flutter-sdk-3.32.8-v1
+          fail-on-cache-miss: true
+
+      - name: Restore Android NDK 28
+        uses: actions/cache/restore@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: android-ndk-28.2.13676358-v1
+          fail-on-cache-miss: true
+
+      - name: Tambah Flutter ke PATH
+        run: echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
 
       - name: Cache pub
         uses: actions/cache@v4
