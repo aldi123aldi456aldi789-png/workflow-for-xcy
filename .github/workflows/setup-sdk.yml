@@ -1,3 +1,4 @@
+# versi: gradle-deps-v1 (Gradle deps + Java 17)
 name: setup-sdk
 
 on:
@@ -140,31 +141,45 @@ jobs:
           cp java.log eror-java.txt
           gh release upload "$TAG" eror-java.txt --clobber --repo "$GITHUB_REPOSITORY"
 
-      - name: Kotlin 2.4.20 (isi cache Gradle)
-        if: always() && (inputs.only == 'all' || contains(inputs.only, 'kotlin'))
+      - name: Gradle deps (Kotlin + AGP, isi cache)
         id: kotlin
+        if: always() && (inputs.only == 'all' || contains(inputs.only, 'kotlin'))
         shell: bash
         run: |
           set -o pipefail
           exec > >(tee kotlin.log) 2>&1
-          curl -fL https://services.gradle.org/distributions/gradle-8.12-bin.zip -o gradle.zip
-          unzip -q gradle.zip -d "$HOME"
           # Gradle 8.12 tidak mendukung Java 25 (default runner baru) -> pakai Java 17 dari setup-java
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
-          export PATH="$JAVA_HOME/bin:$HOME/gradle-8.12/bin:$PATH"
+          export PATH="$JAVA_HOME/bin:$PATH"
           java -version
-          mkdir -p "$RUNNER_TEMP/kotlin-warm"
-          cd "$RUNNER_TEMP/kotlin-warm"
+          curl -fL https://services.gradle.org/distributions/gradle-8.12-bin.zip -o gradle.zip
+          unzip -q gradle.zip -d "$HOME"
+          export PATH="$HOME/gradle-8.12/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/gradle-warm"
+          cd "$RUNNER_TEMP/gradle-warm"
           echo 'rootProject.name = "warm"' > settings.gradle.kts
-          printf '%s\n' 'plugins { kotlin("jvm") version "2.4.20" }' 'repositories { mavenCentral() }' > build.gradle.kts
-          gradle --no-daemon -q build
+          cat > build.gradle.kts << 'KTS'
+          repositories { gradlePluginPortal(); google(); mavenCentral() }
+          val warm by configurations.creating
+          dependencies {
+              warm("org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.20")
+              warm("org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21")
+              warm("org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.20")
+              warm("com.android.tools.build:gradle:8.3.2")
+              warm("com.android.tools.build:gradle:8.7.3")
+          }
+          tasks.register("warmup") { doLast { warm.resolve() } }
+          KTS
+          gradle --no-daemon -q warmup
+          test -d "$HOME/.gradle/caches/modules-2" || { echo "modules-2 tidak terbentuk"; exit 1; }
+          du -sh "$HOME/.gradle/caches/modules-2"
 
-      - name: Simpan module Kotlin
+      - name: Simpan module Gradle deps
         if: steps.kotlin.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: ~/.gradle/caches/modules-2
-          key: kotlin-2.4.20-v1
+          key: gradle-deps-v1
 
       - name: Eror Kotlin (kirim log)
         if: always() && steps.kotlin.outcome == 'failure'
