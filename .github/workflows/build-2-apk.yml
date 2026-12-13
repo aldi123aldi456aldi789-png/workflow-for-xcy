@@ -60,11 +60,11 @@ jobs:
           key: android-native-35-v1
           fail-on-cache-miss: false
 
-      - name: Restore Kotlin & Gradle cache
+      - name: Restore Gradle deps (gradle-deps-v1)
         uses: actions/cache/restore@v4
         with:
           path: ~/.gradle/caches/modules-2
-          key: kotlin-2.4.20-v1
+          key: gradle-deps-v1
           fail-on-cache-miss: false
 
       - name: Cek module di cache
@@ -78,6 +78,12 @@ jobs:
             exit 1
           fi
 
+      - name: Gradle cepat (paralel, daemon, cache)
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle
+          printf '%s\n' 'org.gradle.parallel=true' 'org.gradle.caching=true' 'org.gradle.daemon=true' 'org.gradle.configureondemand=true' 'org.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC' 'kotlin.incremental=true' >> ~/.gradle/gradle.properties
+
       - name: Build APK
         working-directory: app
         run: |
@@ -88,7 +94,7 @@ jobs:
           if [ "$MODE" = "release" ]; then TASK=assembleRelease; else TASK=assembleDebug; fi
           ok=0
           for attempt in 1 2 3; do
-            ./gradlew $TASK --no-daemon --parallel --build-cache > attempt.log 2>&1 && ok=1
+            ./gradlew $TASK --parallel --build-cache > attempt.log 2>&1 && ok=1
             cat attempt.log >> ../build.log
             [ "$ok" = 1 ] && break
             grep -qE "429|Too Many Requests|Connection timed out" attempt.log || break
