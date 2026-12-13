@@ -58,14 +58,25 @@ jobs:
             /usr/local/lib/android/sdk/platforms/android-35
             /usr/local/lib/android/sdk/build-tools/35.0.0
           key: android-native-35-v1
-          fail-on-cache-miss: true
+          fail-on-cache-miss: false
 
       - name: Restore Kotlin & Gradle cache
         uses: actions/cache/restore@v4
         with:
           path: ~/.gradle/caches/modules-2
           key: kotlin-2.4.20-v1
-          fail-on-cache-miss: true
+          fail-on-cache-miss: false
+
+      - name: Cek module di cache
+        shell: bash
+        run: |
+          MISS=""
+          [ -d /usr/local/lib/android/sdk/platforms/android-35 ] || MISS="$MISS AndroidNative"
+          [ -d "$HOME/.gradle/caches/modules-2" ] || MISS="$MISS Kotlin"
+          if [ -n "$MISS" ]; then
+            echo "Module tidak ada di cache:$MISS. Install module dari bot dulu." > build.log
+            exit 1
+          fi
 
       - name: Build APK
         working-directory: app
