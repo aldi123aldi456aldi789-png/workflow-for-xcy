@@ -9,6 +9,11 @@ on:
         required: false
         default: all
         type: string
+      pub_sha:
+        description: sha pubspec untuk warm cache pub
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -187,3 +192,40 @@ jobs:
         run: |
           cp kotlin.log eror-kotlin.txt
           gh release upload "$TAG" eror-kotlin.txt --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Restore Flutter SDK (untuk warm pub)
+        if: always() && inputs.pub_sha != '' && (inputs.only == 'all' || contains(inputs.only, 'pub'))
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/flutter
+          key: flutter-sdk-3.32.8-v1
+          fail-on-cache-miss: false
+
+      - name: Pub warm (cache package dari project terakhir)
+        id: pubwarm
+        if: always() && inputs.pub_sha != '' && (inputs.only == 'all' || contains(inputs.only, 'pub'))
+        shell: bash
+        run: |
+          set -o pipefail
+          exec > >(tee pub.log) 2>&1
+          if ! gh release download "$TAG" -p pub-warm.tar.gz --clobber --repo "$GITHUB_REPOSITORY"; then
+            echo "Tidak ada pubspec dari project, lewati"
+            exit 0
+          fi
+          export PATH="$HOME/flutter/bin:$PATH"
+          mkdir -p warm && tar -xzf pub-warm.tar.gz -C warm
+          cd warm && flutter pub get
+
+      - name: Simpan cache pub warm
+        if: steps.pubwarm.outcome == 'success' && inputs.pub_sha != '' && hashFiles('warm/pubspec.lock') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.pub-cache
+          key: flutter-pub-v3-Linux-warm-${{ inputs.pub_sha }}
+
+      - name: Eror Pub (kirim log)
+        if: always() && steps.pubwarm.outcome == 'failure'
+        shell: bash
+        run: |
+          cp pub.log eror-pub.txt
+          gh release upload "$TAG" eror-pub.txt --clobber --repo "$GITHUB_REPOSITORY"
