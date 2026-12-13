@@ -27,6 +27,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ inputs.release_tag }}
+      SDK_TAG: sdk-flutter-3.32.8
       MODE: ${{ inputs.mode }}
       ASSET_URL: ${{ inputs.asset_api_url }}
     steps:
@@ -43,26 +44,27 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Cache Flutter SDK 3.32.8
+      - name: Kosongkan disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          df -h /
+
+      - name: Ambil Flutter SDK & NDK dari repo
+        run: |
+          gh release download "$SDK_TAG" -p flutter-sdk.tar.gz -p android-ndk.tar.gz --dir /tmp/sdk --repo "$GITHUB_REPOSITORY"
+          tar -xzf /tmp/sdk/flutter-sdk.tar.gz -C "$HOME"
+          mkdir -p "$ANDROID_HOME/ndk"
+          tar -xzf /tmp/sdk/android-ndk.tar.gz -C "$ANDROID_HOME/ndk"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          rm -rf /tmp/sdk
+
+      - name: Cache pub
         uses: actions/cache@v4
         with:
-          path: ${{ runner.tool_cache }}/flutter
-          key: flutter-sdk-3.32.8-${{ runner.os }}-v1
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.32.8'
-          cache: true
-
-      - name: Cache NDK & pub cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.pub-cache
-            /usr/local/lib/android/sdk/ndk
-          key: flutter-ndk28-${{ runner.os }}-v2-${{ hashFiles('app/pubspec.lock') }}
+          path: ~/.pub-cache
+          key: flutter-pub-v2-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
           restore-keys: |
-            flutter-ndk28-${{ runner.os }}-v2-
+            flutter-pub-v2-${{ runner.os }}-
 
       - name: Build APK
         working-directory: app
