@@ -54,9 +54,9 @@ jobs:
           path: |
             ~/.pub-cache
             /usr/local/lib/android/sdk/ndk
-          key: flutter-ndk-${{ runner.os }}-v1-${{ hashFiles('app/pubspec.lock') }}
+          key: flutter-ndk28-${{ runner.os }}-v2-${{ hashFiles('app/pubspec.lock') }}
           restore-keys: |
-            flutter-ndk-${{ runner.os }}-v1-
+            flutter-ndk28-${{ runner.os }}-v2-
 
       - name: Build APK
         working-directory: app
@@ -70,7 +70,7 @@ jobs:
             flutter build apk --$MODE > attempt.log 2>&1 && ok=1
             cat attempt.log >> ../build.log
             [ "$ok" = 1 ] && break
-            grep -qiE "429|Too Many Requests|Could not resolve|Could not GET|Could not get resource|Connection timed out|network" attempt.log || break
+            grep -qE "429|Too Many Requests|Connection timed out" attempt.log || break
             echo "Gagal karena jaringan/rate limit. Coba lagi ke-$attempt..." >> ../build.log
             sleep $((60 * attempt))
           done
