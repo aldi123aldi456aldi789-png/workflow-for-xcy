@@ -1,0 +1,52 @@
+name: setup-sdk
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag release tempat SDK disimpan
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Kosongkan disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          df -h /
+
+      - name: Flutter SDK 3.32.8 (simpan ke release)
+        run: |
+          curl -fL https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.32.8-stable.tar.xz -o flutter.tar.xz
+          tar -xf flutter.tar.xz -C "$HOME"
+          rm -f flutter.tar.xz
+          "$HOME/flutter/bin/flutter" precache --android
+          tar -C "$HOME" -czf flutter-sdk.tar.gz flutter
+          gh release upload "$TAG" flutter-sdk.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Android NDK 28.2.13676358 (simpan ke release)
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;28.2.13676358"
+          tar -C "$ANDROID_HOME/ndk" -czf android-ndk.tar.gz 28.2.13676358
+          gh release upload "$TAG" android-ndk.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Tandai siap
+        run: |
+          echo "Flutter 3.32.8 + NDK 28.2.13676358 siap" > sdk-ready.txt
+          gh release upload "$TAG" sdk-ready.txt --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Lapor gagal
+        if: failure()
+        run: |
+          echo "Setup SDK gagal. Cek log run ini." > setup-failed.txt
+          gh release upload "$TAG" setup-failed.txt --clobber --repo "$GITHUB_REPOSITORY"
