@@ -46,7 +46,7 @@ jobs:
 
       - name: Kosongkan disk
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
           df -h /
 
       - name: Restore Flutter SDK
@@ -61,6 +61,22 @@ jobs:
         with:
           path: /usr/local/lib/android/sdk/ndk/28.2.13676358
           key: android-ndk-28.2.13676358-v1
+          fail-on-cache-miss: true
+
+      - name: Restore Android Native 35
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-35
+            /usr/local/lib/android/sdk/build-tools/35.0.0
+          key: android-native-35-v1
+          fail-on-cache-miss: true
+
+      - name: Restore Kotlin & Gradle cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: kotlin-2.4.20-v1
           fail-on-cache-miss: true
 
       - name: Tambah Flutter ke PATH
