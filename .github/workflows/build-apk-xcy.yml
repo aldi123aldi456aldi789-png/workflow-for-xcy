@@ -3,6 +3,11 @@ name: build-apk-xcy
 on:
   workflow_dispatch:
     inputs:
+      abis:
+        description: android-arm,android-arm64 (cepat) atau all
+        required: false
+        default: android-arm,android-arm64
+        type: string
       release_tag:
         description: Tag release tempat hasil di-upload
         required: true
@@ -29,6 +34,7 @@ jobs:
       TAG: ${{ inputs.release_tag }}
       SDK_TAG: sdk-flutter-3.32.8
       MODE: ${{ inputs.mode }}
+      ABIS: ${{ inputs.abis }}
       ASSET_URL: ${{ inputs.asset_api_url }}
     steps:
       - name: Download project
@@ -72,11 +78,11 @@ jobs:
           key: android-native-35-v1
           fail-on-cache-miss: false
 
-      - name: Restore Kotlin & Gradle cache
+      - name: Restore Gradle deps (gradle-deps-v1)
         uses: actions/cache/restore@v4
         with:
           path: ~/.gradle/caches/modules-2
-          key: kotlin-2.4.20-v1
+          key: gradle-deps-v1
           fail-on-cache-miss: false
 
       - name: Cek module di cache
@@ -103,6 +109,12 @@ jobs:
           restore-keys: |
             flutter-pub-v2-${{ runner.os }}-
 
+      - name: Gradle cepat (paralel, daemon, cache)
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle
+          printf '%s\n' 'org.gradle.parallel=true' 'org.gradle.caching=true' 'org.gradle.daemon=true' 'org.gradle.configureondemand=true' 'org.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC' 'kotlin.incremental=true' >> ~/.gradle/gradle.properties
+
       - name: Build APK
         working-directory: app
         run: |
@@ -110,9 +122,10 @@ jobs:
           touch ../build.log
           flutter pub get 2>&1 | tee -a ../build.log
           find "$HOME/.pub-cache/hosted" -path "*android/build.gradle" -exec sed -i 's/proguard-android\.txt/proguard-android-optimize.txt/g' {} + 2>/dev/null || true
+          TP=""; [ "$ABIS" = "all" ] || TP="--target-platform $ABIS"
           ok=0
           for attempt in 1 2 3; do
-            flutter build apk --$MODE > attempt.log 2>&1 && ok=1
+            flutter build apk --$MODE $TP --android-skip-build-dependency-validation > attempt.log 2>&1 && ok=1
             cat attempt.log >> ../build.log
             [ "$ok" = 1 ] && break
             grep -qE "429|Too Many Requests|Connection timed out" attempt.log || break
