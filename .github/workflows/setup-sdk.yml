@@ -149,7 +149,10 @@ jobs:
           exec > >(tee kotlin.log) 2>&1
           curl -fL https://services.gradle.org/distributions/gradle-8.12-bin.zip -o gradle.zip
           unzip -q gradle.zip -d "$HOME"
-          export PATH="$HOME/gradle-8.12/bin:$PATH"
+          # Gradle 8.12 tidak mendukung Java 25 (default runner baru) -> pakai Java 17 dari setup-java
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          export PATH="$JAVA_HOME/bin:$HOME/gradle-8.12/bin:$PATH"
+          java -version
           mkdir -p "$RUNNER_TEMP/kotlin-warm"
           cd "$RUNNER_TEMP/kotlin-warm"
           echo 'rootProject.name = "warm"' > settings.gradle.kts
