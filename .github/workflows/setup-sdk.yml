@@ -10,7 +10,7 @@ permissions:
 jobs:
   setup:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: setup-logs
@@ -18,10 +18,10 @@ jobs:
       - name: Kosongkan disk
         shell: bash
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
           df -h /
 
-      - name: Flutter SDK 3.32.8
+      - name: Flutter 3.32.8
         id: flutter
         shell: bash
         run: |
@@ -32,7 +32,7 @@ jobs:
           rm -f flutter.tar.xz
           "$HOME/flutter/bin/flutter" precache --android
 
-      - name: Simpan cache Flutter SDK
+      - name: Simpan module Flutter
         if: steps.flutter.outcome == 'success'
         uses: actions/cache/save@v4
         with:
@@ -46,7 +46,7 @@ jobs:
           cp flutter.log eror-flutter.txt
           gh release upload "$TAG" eror-flutter.txt --clobber --repo "$GITHUB_REPOSITORY"
 
-      - name: Android NDK 28.2.13676358
+      - name: Sdk (Android NDK 28.2.13676358)
         id: sdk
         shell: bash
         run: |
@@ -54,20 +54,106 @@ jobs:
           exec > >(tee sdk.log) 2>&1
           SM=$(find "$ANDROID_HOME" -path "*cmdline-tools*" -type f -name sdkmanager | head -1)
           if [ -z "$SM" ]; then echo "sdkmanager tidak ditemukan di $ANDROID_HOME"; exit 1; fi
-          echo "Pakai sdkmanager: $SM"
           yes | "$SM" --licenses > /dev/null 2>&1 || true
           "$SM" "ndk;28.2.13676358"
 
-      - name: Simpan cache Android NDK
+      - name: Simpan module Sdk
         if: steps.sdk.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: /usr/local/lib/android/sdk/ndk/28.2.13676358
           key: android-ndk-28.2.13676358-v1
 
-      - name: Eror SDK (kirim log)
+      - name: Eror Sdk (kirim log)
         if: always() && steps.sdk.outcome == 'failure'
         shell: bash
         run: |
           cp sdk.log eror-sdk.txt
           gh release upload "$TAG" eror-sdk.txt --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Android Native (platform 35 + build-tools 35.0.0)
+        id: native
+        shell: bash
+        run: |
+          set -o pipefail
+          exec > >(tee native.log) 2>&1
+          SM=$(find "$ANDROID_HOME" -path "*cmdline-tools*" -type f -name sdkmanager | head -1)
+          if [ -z "$SM" ]; then echo "sdkmanager tidak ditemukan di $ANDROID_HOME"; exit 1; fi
+          yes | "$SM" --licenses > /dev/null 2>&1 || true
+          "$SM" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Simpan module Android Native
+        if: steps.native.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-35
+            /usr/local/lib/android/sdk/build-tools/35.0.0
+          key: android-native-35-v1
+
+      - name: Eror Android Native (kirim log)
+        if: always() && steps.native.outcome == 'failure'
+        shell: bash
+        run: |
+          cp native.log eror-native.txt
+          gh release upload "$TAG" eror-native.txt --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Java 17 (verifikasi & tandai)
+        id: java
+        shell: bash
+        run: |
+          set -o pipefail
+          exec > >(tee java.log) 2>&1
+          java -version 2>&1 | tee java-version.txt
+          grep -q 'version "17' java-version.txt
+          mkdir -p "$HOME/module-markers/java"
+          cp java-version.txt "$HOME/module-markers/java/java-17.txt"
+
+      - name: Simpan module Java
+        if: steps.java.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/module-markers/java
+          key: java-17-v1
+
+      - name: Eror Java (kirim log)
+        if: always() && steps.java.outcome == 'failure'
+        shell: bash
+        run: |
+          cp java.log eror-java.txt
+          gh release upload "$TAG" eror-java.txt --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Kotlin 2.4.20 (isi cache Gradle)
+        id: kotlin
+        shell: bash
+        run: |
+          set -o pipefail
+          exec > >(tee kotlin.log) 2>&1
+          curl -fL https://services.gradle.org/distributions/gradle-8.12-bin.zip -o gradle.zip
+          unzip -q gradle.zip -d "$HOME"
+          export PATH="$HOME/gradle-8.12/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/kotlin-warm"
+          cd "$RUNNER_TEMP/kotlin-warm"
+          echo 'rootProject.name = "warm"' > settings.gradle.kts
+          printf '%s\n' 'plugins { kotlin("jvm") version "2.4.20" }' 'repositories { mavenCentral() }' > build.gradle.kts
+          gradle --no-daemon -q build
+
+      - name: Simpan module Kotlin
+        if: steps.kotlin.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: kotlin-2.4.20-v1
+
+      - name: Eror Kotlin (kirim log)
+        if: always() && steps.kotlin.outcome == 'failure'
+        shell: bash
+        run: |
+          cp kotlin.log eror-kotlin.txt
+          gh release upload "$TAG" eror-kotlin.txt --clobber --repo "$GITHUB_REPOSITORY"
