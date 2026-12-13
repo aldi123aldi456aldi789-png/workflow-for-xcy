@@ -60,7 +60,7 @@ jobs:
             ./gradlew $TASK --no-daemon --parallel --build-cache > attempt.log 2>&1 && ok=1
             cat attempt.log >> ../build.log
             [ "$ok" = 1 ] && break
-            grep -qiE "429|Too Many Requests|Could not resolve|Could not GET|Could not get resource|Connection timed out|network" attempt.log || break
+            grep -qE "429|Too Many Requests|Connection timed out" attempt.log || break
             echo "Gagal karena jaringan/rate limit. Coba lagi ke-$attempt..." >> ../build.log
             sleep $((60 * attempt))
           done
