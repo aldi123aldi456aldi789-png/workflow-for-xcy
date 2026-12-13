@@ -118,7 +118,7 @@ jobs:
       - name: Lapor gagal
         if: failure()
         run: |
-          touch build.log
+          [ -s build.log ] || echo "Tidak ada log: build gagal sebelum tahap build" > build.log
           cp build.log build-log.txt
           echo "Build gagal. Lihat build-log.txt" > build-failed.txt
           gh release upload "$TAG" build-failed.txt build-log.txt --clobber --repo "$GITHUB_REPOSITORY"
