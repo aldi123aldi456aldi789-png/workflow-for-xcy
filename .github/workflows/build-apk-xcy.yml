@@ -121,6 +121,7 @@ jobs:
           set -o pipefail
           touch ../build.log
           flutter pub get 2>&1 | tee -a ../build.log
+          cp pubspec.lock ../pubspec.lock && gh release upload "$TAG" ../pubspec.lock --clobber --repo "$GITHUB_REPOSITORY" || true
           find "$HOME/.pub-cache/hosted" -path "*android/build.gradle" -exec sed -i 's/proguard-android\.txt/proguard-android-optimize.txt/g' {} + 2>/dev/null || true
           TP=""; [ "$ABIS" = "all" ] || TP="--target-platform $ABIS"
           ok=0
