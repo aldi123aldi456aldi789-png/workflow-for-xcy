@@ -186,6 +186,33 @@ jobs:
                   os.remove(adaptive_file)
           PY
 
+      - name: Buat Application ID unik untuk setiap build Web2APK
+        working-directory: webapp
+        shell: bash
+        env:
+          UNIQUE_BUILD_ID: ${{ github.run_id }}a${{ github.run_attempt }}
+        run: |
+          python3 - <<'PYTHON'
+          import pathlib, re, os
+          build_id = re.sub(r'[^0-9a-z]', '', os.environ['UNIQUE_BUILD_ID'].lower())
+          package_id = f"com.xypluginz.web.b{build_id}"
+          path = pathlib.Path('android/app/build.gradle.kts')
+          if not path.exists():
+              path = pathlib.Path('android/app/build.gradle')
+          if not path.exists():
+              raise SystemExit('File Gradle Android app tidak ditemukan.')
+          source = path.read_text(encoding='utf-8')
+          updated, count = re.subn(
+              r'(?m)^(\s*applicationId\s*(?:=\s*)?)["\'][^"\']+["\']',
+              lambda m: m.group(1) + '"' + package_id + '"',
+              source, count=1
+          )
+          if not count:
+              raise SystemExit('applicationId tidak ditemukan di Gradle Web2APK.')
+          path.write_text(updated, encoding='utf-8')
+          print('Application ID Web2APK:', package_id)
+          PYTHON
+
       - name: Gradle cepat (paralel, daemon, cache)
         shell: bash
         run: |
