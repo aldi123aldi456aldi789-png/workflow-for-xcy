@@ -84,6 +84,38 @@ jobs:
           mkdir -p ~/.gradle
           printf '%s\n' 'org.gradle.parallel=true' 'org.gradle.caching=true' 'org.gradle.daemon=true' 'org.gradle.configureondemand=true' 'org.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC' 'kotlin.incremental=true' >> ~/.gradle/gradle.properties
 
+      - name: Buat Application ID unik untuk setiap build
+        working-directory: app
+        shell: bash
+        env:
+          UNIQUE_BUILD_ID: ${{ github.run_id }}a${{ github.run_attempt }}
+        run: |
+          python3 - <<'PYTHON'
+          import pathlib, re, os, sys
+          build_id = re.sub(r'[^0-9a-z]', '', os.environ['UNIQUE_BUILD_ID'].lower())
+          package_id = f"com.xypluginz.build.b{build_id}"
+          candidates = []
+          for pattern in ('**/app/build.gradle', '**/app/build.gradle.kts'):
+              candidates.extend(pathlib.Path('.').glob(pattern))
+          # Deduplicate and only patch the Android app module.
+          candidates = sorted(set(candidates))
+          patched = []
+          for path in candidates:
+              source = path.read_text(encoding='utf-8')
+              updated, count = re.subn(
+                  r'(?m)^(\s*applicationId\s*(?:=\s*)?)["\'][^"\']+["\']',
+                  lambda m: m.group(1) + '"' + package_id + '"',
+                  source, count=1
+              )
+              if count:
+                  path.write_text(updated, encoding='utf-8')
+                  patched.append(str(path))
+          if not patched:
+              raise SystemExit('Gagal membuat Application ID unik: applicationId tidak ditemukan di app/build.gradle(.kts).')
+          print('Application ID build ini:', package_id)
+          print('Gradle app:', ', '.join(patched))
+          PYTHON
+
       - name: Build APK
         working-directory: app
         run: |
