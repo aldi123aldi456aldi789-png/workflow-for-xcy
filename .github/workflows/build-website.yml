@@ -44,11 +44,13 @@ jobs:
       - name: Extract
         run: unzip -q site.zip -d work
 
-      - uses: actions/setup-java@v4
+      # Jangan aktifkan cache: gradle di sini.
+      # Proyek Android/Gradle baru dibuat pada langkah 'Generate WebView app',
+      # sehingga setup-java tidak menemukan gradle-wrapper.properties saat setup cache.
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
       - name: Kosongkan disk
         run: |
