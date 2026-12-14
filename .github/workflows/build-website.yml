@@ -111,6 +111,9 @@ jobs:
           restore-keys: |
             flutter-pub-v3-Linux-
 
+      - name: Siapkan alat ikon aplikasi
+        run: python3 -m pip install --user pillow
+
       - name: Generate WebView app
         run: |
           set -o pipefail
@@ -119,8 +122,10 @@ jobs:
           cd webapp
           flutter pub add webview_flutter 2>&1 | tee -a ../build.log
           python3 - <<'PY' 2>&1 | tee -a ../build.log
-          import json, base64, re
+          import json, base64, re, os, html
+          from PIL import Image, ImageOps
           meta = json.load(open('../work/site/meta.json'))
+          app_name = str(meta.get('app_name') or 'Website').strip()[:30]
           if meta['type'] == 'url':
               load = "controller.loadRequest(Uri.parse(%s));" % json.dumps(meta['url'])
           else:
@@ -157,7 +162,28 @@ jobs:
           s = open(p).read()
           if 'android.permission.INTERNET' not in s:
               s = re.sub(r'(<manifest[^>]*>)', r'\1\n    <uses-permission android:name="android.permission.INTERNET"/>', s, count=1)
-              open(p, 'w').write(s)
+          s = re.sub(r'android:label="[^"]*"', 'android:label="' + html.escape(app_name, quote=True) + '"', s, count=1)
+          open(p, 'w').write(s)
+
+          # Ganti ikon launcher Android dengan foto yang dikirim pengguna.
+          icon_src = '../work/site/icon.png'
+          if not os.path.isfile(icon_src):
+              raise SystemExit('File icon.png tidak ditemukan di site.zip')
+          image = Image.open(icon_src).convert('RGBA')
+          image = ImageOps.fit(image, (512, 512), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+          icon_sizes = {'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96, 'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192}
+          for folder, size in icon_sizes.items():
+              out_dir = os.path.join('android/app/src/main/res', folder)
+              os.makedirs(out_dir, exist_ok=True)
+              icon = image.resize((size, size), Image.Resampling.LANCZOS)
+              icon.save(os.path.join(out_dir, 'ic_launcher.png'), format='PNG')
+              icon.save(os.path.join(out_dir, 'ic_launcher_round.png'), format='PNG')
+          # Hapus adaptive-icon XML bawaan agar Android memakai PNG kustom di atas.
+          adaptive_dir = 'android/app/src/main/res/mipmap-anydpi-v26'
+          for filename in ('ic_launcher.xml', 'ic_launcher_round.xml'):
+              adaptive_file = os.path.join(adaptive_dir, filename)
+              if os.path.exists(adaptive_file):
+                  os.remove(adaptive_file)
           PY
 
       - name: Gradle cepat (paralel, daemon, cache)
