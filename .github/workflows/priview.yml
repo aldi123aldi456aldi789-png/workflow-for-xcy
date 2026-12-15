@@ -1,0 +1,72 @@
+name: build-priview
+
+on:
+  workflow_dispatch:
+    inputs:
+      asset_api_url:
+        description: URL API asset project.zip
+        required: true
+        type: string
+      release_tag:
+        description: Tag release tempat hasil preview di-upload
+        required: true
+        type: string
+      base_href:
+        description: Base href preview (contoh /preview/ID/)
+        required: false
+        default: /
+        type: string
+      flutter_version:
+        description: Versi Flutter
+        required: false
+        default: 3.32.8
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.release_tag }}
+      ASSET_URL: ${{ inputs.asset_api_url }}
+      BASE_HREF: ${{ inputs.base_href }}
+    steps:
+      - name: Download project
+        run: |
+          curl -fL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$ASSET_URL" -o project.zip
+
+      - name: Extract
+        run: unzip -q project.zip -d app
+
+      - name: Cari folder Flutter
+        id: root
+        run: |
+          PUB=$(find app -name pubspec.yaml -not -path '*/build/*' | head -n 1)
+          if [ -z "$PUB" ]; then
+            echo "pubspec.yaml tidak ditemukan"
+            exit 1
+          fi
+          echo "dir=$(dirname "$PUB")" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ inputs.flutter_version }}
+          channel: stable
+          cache: true
+
+      - name: Build web
+        working-directory: ${{ steps.root.outputs.dir }}
+        run: |
+          flutter pub get
+          flutter build web --release --base-href "$BASE_HREF"
+
+      - name: Zip hasil preview
+        working-directory: ${{ steps.root.outputs.dir }}/build/web
+        run: zip -r -q "$GITHUB_WORKSPACE/preview.zip" .
+
+      - name: Upload ke release
+        run: gh release upload "$TAG" "$GITHUB_WORKSPACE/preview.zip" --clobber -R "${{ github.repository }}"
