@@ -1,0 +1,183 @@
+name: build-apk-xcy
+
+on:
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: android-arm,android-arm64 (cepat) atau all
+        required: false
+        default: android-arm,android-arm64
+        type: string
+      release_tag:
+        description: Tag release tempat hasil di-upload
+        required: true
+        type: string
+      asset_api_url:
+        description: URL API asset project.zip
+        required: true
+        type: string
+      mode:
+        description: debug atau release
+        required: true
+        default: debug
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.release_tag }}
+      SDK_TAG: sdk-flutter-3.32.8
+      MODE: ${{ inputs.mode }}
+      ABIS: ${{ inputs.abis }}
+      ASSET_URL: ${{ inputs.asset_api_url }}
+    steps:
+      - name: Download project
+        run: |
+          curl -fL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$ASSET_URL" -o project.zip
+
+      - name: Extract
+        run: unzip -q project.zip -d app
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Kosongkan disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+          df -h /
+
+      - name: Restore Flutter SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/flutter
+          key: flutter-sdk-3.32.8-v1
+          fail-on-cache-miss: false
+
+      - name: Restore Android NDK 28
+        uses: actions/cache/restore@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: android-ndk-28.2.13676358-v1
+          fail-on-cache-miss: false
+
+      - name: Restore Android Native 35
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-35
+            /usr/local/lib/android/sdk/build-tools/35.0.0
+          key: android-native-35-v1
+          fail-on-cache-miss: false
+
+      - name: Restore Gradle deps (gradle-deps-v1)
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-deps-v1
+          fail-on-cache-miss: false
+
+      - name: Cek module di cache
+        shell: bash
+        run: |
+          MISS=""
+          [ -x "$HOME/flutter/bin/flutter" ] || MISS="$MISS Flutter"
+          [ -d /usr/local/lib/android/sdk/ndk/28.2.13676358 ] || MISS="$MISS Sdk"
+          [ -d /usr/local/lib/android/sdk/platforms/android-35 ] || MISS="$MISS AndroidNative"
+          [ -d "$HOME/.gradle/caches/modules-2" ] || MISS="$MISS Kotlin"
+          if [ -n "$MISS" ]; then
+            echo "Module tidak ada di cache:$MISS. Install module dari bot dulu." > build.log
+            exit 1
+          fi
+
+      - name: Tambah Flutter ke PATH
+        run: echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Cache pub
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: flutter-pub-v3-Linux-${{ hashFiles('**/pubspec.lock') }}
+          restore-keys: |
+            flutter-pub-v3-Linux-
+
+      - name: Gradle cepat (paralel, daemon, cache)
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle
+          printf '%s\n' 'org.gradle.parallel=true' 'org.gradle.caching=true' 'org.gradle.daemon=true' 'org.gradle.configureondemand=true' 'org.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC' 'kotlin.incremental=true' >> ~/.gradle/gradle.properties
+
+      - name: Buat Application ID unik untuk setiap build
+        working-directory: app
+        shell: bash
+        env:
+          UNIQUE_BUILD_ID: ${{ github.run_id }}a${{ github.run_attempt }}
+        run: |
+          python3 - <<'PYTHON'
+          import pathlib, re, os, sys
+          build_id = re.sub(r'[^0-9a-z]', '', os.environ['UNIQUE_BUILD_ID'].lower())
+          package_id = f"com.xypluginz.build.b{build_id}"
+          candidates = []
+          for pattern in ('**/app/build.gradle', '**/app/build.gradle.kts'):
+              candidates.extend(pathlib.Path('.').glob(pattern))
+          # Deduplicate and only patch the Android app module.
+          candidates = sorted(set(candidates))
+          patched = []
+          for path in candidates:
+              source = path.read_text(encoding='utf-8')
+              updated, count = re.subn(
+                  r'(?m)^(\s*applicationId\s*(?:=\s*)?)["\'][^"\']+["\']',
+                  lambda m: m.group(1) + '"' + package_id + '"',
+                  source, count=1
+              )
+              if count:
+                  path.write_text(updated, encoding='utf-8')
+                  patched.append(str(path))
+          if not patched:
+              raise SystemExit('Gagal membuat Application ID unik: applicationId tidak ditemukan di app/build.gradle(.kts).')
+          print('Application ID build ini:', package_id)
+          print('Gradle app:', ', '.join(patched))
+          PYTHON
+
+      - name: Build APK
+        working-directory: app
+        run: |
+          set -o pipefail
+          touch ../build.log
+          flutter pub get 2>&1 | tee -a ../build.log
+          cp pubspec.lock ../pubspec.lock && gh release upload "$TAG" ../pubspec.lock --clobber --repo "$GITHUB_REPOSITORY" || true
+          find "$HOME/.pub-cache/hosted" -path "*android/build.gradle" -exec sed -i 's/proguard-android\.txt/proguard-android-optimize.txt/g' {} + 2>/dev/null || true
+          TP=""; [ "$ABIS" = "all" ] || TP="--target-platform $ABIS"
+          ok=0
+          for attempt in 1 2 3; do
+            flutter build apk --$MODE $TP --android-skip-build-dependency-validation > attempt.log 2>&1 && ok=1
+            cat attempt.log >> ../build.log
+            [ "$ok" = 1 ] && break
+            grep -qE "429|Too Many Requests|Connection timed out" attempt.log || break
+            echo "Gagal karena jaringan/rate limit. Coba lagi ke-$attempt..." >> ../build.log
+            sleep $((60 * attempt))
+          done
+          [ "$ok" = 1 ]
+
+      - name: Upload APK ke release
+        if: success()
+        run: |
+          APK=$(find app/build -path "*outputs/flutter-apk*" -name "*.apk" | head -1)
+          cp "$APK" app.apk
+          gh release upload "$TAG" app.apk --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Lapor gagal
+        if: failure()
+        run: |
+          [ -s build.log ] || echo "Tidak ada log: build gagal sebelum tahap build" > build.log
+          cp build.log build-log.txt
+          echo "Build gagal. Lihat build-log.txt" > build-failed.txt
+          gh release upload "$TAG" build-failed.txt build-log.txt --clobber --repo "$GITHUB_REPOSITORY"
