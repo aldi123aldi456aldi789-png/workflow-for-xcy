@@ -1,0 +1,151 @@
+name: build-2-apk
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Tag release tempat hasil di-upload
+        required: true
+        type: string
+      asset_api_url:
+        description: URL API asset project.zip
+        required: true
+        type: string
+      mode:
+        description: debug atau release
+        required: true
+        default: debug
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.release_tag }}
+      MODE: ${{ inputs.mode }}
+      ASSET_URL: ${{ inputs.asset_api_url }}
+    steps:
+      - name: Download project
+        run: |
+          curl -fL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$ASSET_URL" -o project.zip
+
+      - name: Extract
+        run: unzip -q project.zip -d app
+
+      - name: Kosongkan disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Restore Android Native 35
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-35
+            /usr/local/lib/android/sdk/build-tools/35.0.0
+          key: android-native-35-v1
+          fail-on-cache-miss: false
+
+      - name: Restore Gradle deps (gradle-deps-v1)
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-deps-v1
+          fail-on-cache-miss: false
+
+      - name: Cek module di cache
+        shell: bash
+        run: |
+          MISS=""
+          [ -d /usr/local/lib/android/sdk/platforms/android-35 ] || MISS="$MISS AndroidNative"
+          [ -d "$HOME/.gradle/caches/modules-2" ] || MISS="$MISS Kotlin"
+          if [ -n "$MISS" ]; then
+            echo "Module tidak ada di cache:$MISS. Install module dari bot dulu." > build.log
+            exit 1
+          fi
+
+      - name: Gradle cepat (paralel, daemon, cache)
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle
+          printf '%s\n' 'org.gradle.parallel=true' 'org.gradle.caching=true' 'org.gradle.daemon=true' 'org.gradle.configureondemand=true' 'org.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC' 'kotlin.incremental=true' >> ~/.gradle/gradle.properties
+
+      - name: Buat Application ID unik untuk setiap build
+        working-directory: app
+        shell: bash
+        env:
+          UNIQUE_BUILD_ID: ${{ github.run_id }}a${{ github.run_attempt }}
+        run: |
+          python3 - <<'PYTHON'
+          import pathlib, re, os, sys
+          build_id = re.sub(r'[^0-9a-z]', '', os.environ['UNIQUE_BUILD_ID'].lower())
+          package_id = f"com.xypluginz.build.b{build_id}"
+          candidates = []
+          for pattern in ('**/app/build.gradle', '**/app/build.gradle.kts'):
+              candidates.extend(pathlib.Path('.').glob(pattern))
+          # Deduplicate and only patch the Android app module.
+          candidates = sorted(set(candidates))
+          patched = []
+          for path in candidates:
+              source = path.read_text(encoding='utf-8')
+              updated, count = re.subn(
+                  r'(?m)^(\s*applicationId\s*(?:=\s*)?)["\'][^"\']+["\']',
+                  lambda m: m.group(1) + '"' + package_id + '"',
+                  source, count=1
+              )
+              if count:
+                  path.write_text(updated, encoding='utf-8')
+                  patched.append(str(path))
+          if not patched:
+              raise SystemExit('Gagal membuat Application ID unik: applicationId tidak ditemukan di app/build.gradle(.kts).')
+          print('Application ID build ini:', package_id)
+          print('Gradle app:', ', '.join(patched))
+          PYTHON
+
+      - name: Build APK
+        working-directory: app
+        run: |
+          set -o pipefail
+          touch ../build.log
+          if [ ! -f gradlew ]; then gradle wrapper 2>&1 | tee -a ../build.log; fi
+          chmod +x gradlew
+          if [ "$MODE" = "release" ]; then TASK=assembleRelease; else TASK=assembleDebug; fi
+          ok=0
+          for attempt in 1 2 3; do
+            ./gradlew $TASK --parallel --build-cache > attempt.log 2>&1 && ok=1
+            cat attempt.log >> ../build.log
+            [ "$ok" = 1 ] && break
+            grep -qE "429|Too Many Requests|Connection timed out" attempt.log || break
+            echo "Gagal karena jaringan/rate limit. Coba lagi ke-$attempt..." >> ../build.log
+            sleep $((60 * attempt))
+          done
+          [ "$ok" = 1 ]
+
+      - name: Upload APK ke release
+        if: success()
+        run: |
+          APK=$(find app -path "*outputs/apk*" -name "*.apk" | head -1)
+          cp "$APK" app.apk
+          gh release upload "$TAG" app.apk --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Lapor gagal
+        if: failure()
+        run: |
+          [ -s build.log ] || echo "Tidak ada log: build gagal sebelum tahap build" > build.log
+          cp build.log build-log.txt
+          echo "Build gagal. Lihat build-log.txt" > build-failed.txt
+          gh release upload "$TAG" build-failed.txt build-log.txt --clobber --repo "$GITHUB_REPOSITORY"
