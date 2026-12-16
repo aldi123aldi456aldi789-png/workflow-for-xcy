@@ -1,0 +1,252 @@
+name: build-website
+
+on:
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: android-arm,android-arm64 (cepat) atau all
+        required: false
+        default: android-arm,android-arm64
+        type: string
+      release_tag:
+        description: Tag release tempat hasil di-upload
+        required: true
+        type: string
+      asset_api_url:
+        description: URL API asset site.zip
+        required: true
+        type: string
+      mode:
+        description: debug atau release
+        required: true
+        default: release
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.release_tag }}
+      SDK_TAG: sdk-flutter-3.32.8
+      MODE: ${{ inputs.mode }}
+      ABIS: ${{ inputs.abis }}
+      ASSET_URL: ${{ inputs.asset_api_url }}
+    steps:
+      - name: Download site.zip
+        run: |
+          curl -fL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$ASSET_URL" -o site.zip
+
+      - name: Extract
+        run: unzip -q site.zip -d work
+
+      # Jangan aktifkan cache: gradle di sini.
+      # Proyek Android/Gradle baru dibuat pada langkah 'Generate WebView app',
+      # sehingga setup-java tidak menemukan gradle-wrapper.properties saat setup cache.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Kosongkan disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+          df -h /
+
+      - name: Restore Flutter SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/flutter
+          key: flutter-sdk-3.32.8-v1
+          fail-on-cache-miss: false
+
+      - name: Restore Android NDK 28
+        uses: actions/cache/restore@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: android-ndk-28.2.13676358-v1
+          fail-on-cache-miss: false
+
+      - name: Restore Android Native 35
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-35
+            /usr/local/lib/android/sdk/build-tools/35.0.0
+          key: android-native-35-v1
+          fail-on-cache-miss: false
+
+      - name: Restore Gradle deps (gradle-deps-v1)
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-deps-v1
+          fail-on-cache-miss: false
+
+      - name: Cek module di cache
+        shell: bash
+        run: |
+          MISS=""
+          [ -x "$HOME/flutter/bin/flutter" ] || MISS="$MISS Flutter"
+          [ -d /usr/local/lib/android/sdk/ndk/28.2.13676358 ] || MISS="$MISS Sdk"
+          [ -d /usr/local/lib/android/sdk/platforms/android-35 ] || MISS="$MISS AndroidNative"
+          [ -d "$HOME/.gradle/caches/modules-2" ] || MISS="$MISS Kotlin"
+          if [ -n "$MISS" ]; then
+            echo "Module tidak ada di cache:$MISS. Install module dari bot dulu." > build.log
+            exit 1
+          fi
+
+      - name: Tambah Flutter ke PATH
+        run: echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Cache pub
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: flutter-pub-v3-Linux-${{ hashFiles('**/pubspec.lock') }}
+          restore-keys: |
+            flutter-pub-v3-Linux-
+
+      - name: Siapkan alat ikon aplikasi
+        run: python3 -m pip install --user pillow
+
+      - name: Generate WebView app
+        run: |
+          set -o pipefail
+          touch build.log
+          flutter create webapp --platforms android --project-name webview_xcy --org com.xcy.web 2>&1 | tee -a build.log
+          cd webapp
+          flutter pub add webview_flutter 2>&1 | tee -a ../build.log
+          python3 - <<'PY' 2>&1 | tee -a ../build.log
+          import json, base64, re, os, html
+          from PIL import Image, ImageOps
+          meta = json.load(open('../work/site/meta.json'))
+          app_name = str(meta.get('app_name') or 'Website').strip()[:30]
+          if meta['type'] == 'url':
+              load = "controller.loadRequest(Uri.parse(%s));" % json.dumps(meta['url'])
+          else:
+              b64 = base64.b64encode(open('../work/site/index.html', 'rb').read()).decode()
+              load = "controller.loadHtmlString(utf8.decode(base64Decode('%s')));" % b64
+          tpl = '''import 'dart:convert';
+          import 'package:flutter/material.dart';
+          import 'package:webview_flutter/webview_flutter.dart';
+
+          void main() => runApp(const MaterialApp(debugShowCheckedModeBanner: false, home: WebPage()));
+
+          class WebPage extends StatefulWidget {
+            const WebPage({super.key});
+            @override
+            State<WebPage> createState() => _WebPageState();
+          }
+
+          class _WebPageState extends State<WebPage> {
+            late final WebViewController controller;
+
+            @override
+            void initState() {
+              super.initState();
+              controller = WebViewController()..setJavaScriptMode(JavaScriptMode.unrestricted);
+              __LOAD__
+            }
+
+            @override
+            Widget build(BuildContext context) => Scaffold(body: SafeArea(child: WebViewWidget(controller: controller)));
+          }
+          '''
+          open('lib/main.dart', 'w').write(tpl.replace('__LOAD__', load))
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          if 'android.permission.INTERNET' not in s:
+              s = re.sub(r'(<manifest[^>]*>)', r'\1\n    <uses-permission android:name="android.permission.INTERNET"/>', s, count=1)
+          s = re.sub(r'android:label="[^"]*"', 'android:label="' + html.escape(app_name, quote=True) + '"', s, count=1)
+          open(p, 'w').write(s)
+
+          # Ganti ikon launcher Android dengan foto yang dikirim pengguna.
+          icon_src = '../work/site/icon.png'
+          if not os.path.isfile(icon_src):
+              raise SystemExit('File icon.png tidak ditemukan di site.zip')
+          image = Image.open(icon_src).convert('RGBA')
+          image = ImageOps.fit(image, (512, 512), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+          icon_sizes = {'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96, 'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192}
+          for folder, size in icon_sizes.items():
+              out_dir = os.path.join('android/app/src/main/res', folder)
+              os.makedirs(out_dir, exist_ok=True)
+              icon = image.resize((size, size), Image.Resampling.LANCZOS)
+              icon.save(os.path.join(out_dir, 'ic_launcher.png'), format='PNG')
+              icon.save(os.path.join(out_dir, 'ic_launcher_round.png'), format='PNG')
+          # Hapus adaptive-icon XML bawaan agar Android memakai PNG kustom di atas.
+          adaptive_dir = 'android/app/src/main/res/mipmap-anydpi-v26'
+          for filename in ('ic_launcher.xml', 'ic_launcher_round.xml'):
+              adaptive_file = os.path.join(adaptive_dir, filename)
+              if os.path.exists(adaptive_file):
+                  os.remove(adaptive_file)
+          PY
+
+      - name: Buat Application ID unik untuk setiap build Web2APK
+        working-directory: webapp
+        shell: bash
+        env:
+          UNIQUE_BUILD_ID: ${{ github.run_id }}a${{ github.run_attempt }}
+        run: |
+          python3 - <<'PYTHON'
+          import pathlib, re, os
+          build_id = re.sub(r'[^0-9a-z]', '', os.environ['UNIQUE_BUILD_ID'].lower())
+          package_id = f"com.xypluginz.web.b{build_id}"
+          path = pathlib.Path('android/app/build.gradle.kts')
+          if not path.exists():
+              path = pathlib.Path('android/app/build.gradle')
+          if not path.exists():
+              raise SystemExit('File Gradle Android app tidak ditemukan.')
+          source = path.read_text(encoding='utf-8')
+          updated, count = re.subn(
+              r'(?m)^(\s*applicationId\s*(?:=\s*)?)["\'][^"\']+["\']',
+              lambda m: m.group(1) + '"' + package_id + '"',
+              source, count=1
+          )
+          if not count:
+              raise SystemExit('applicationId tidak ditemukan di Gradle Web2APK.')
+          path.write_text(updated, encoding='utf-8')
+          print('Application ID Web2APK:', package_id)
+          PYTHON
+
+      - name: Gradle cepat (paralel, daemon, cache)
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle
+          printf '%s\n' 'org.gradle.parallel=true' 'org.gradle.caching=true' 'org.gradle.daemon=true' 'org.gradle.configureondemand=true' 'org.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC' 'kotlin.incremental=true' >> ~/.gradle/gradle.properties
+
+      - name: Build APK
+        working-directory: webapp
+        run: |
+          set -o pipefail
+          find "$HOME/.pub-cache/hosted" -path "*android/build.gradle" -exec sed -i 's/proguard-android\.txt/proguard-android-optimize.txt/g' {} + 2>/dev/null || true
+          TP=""; [ "$ABIS" = "all" ] || TP="--target-platform $ABIS"
+          ok=0
+          for attempt in 1 2 3; do
+            flutter build apk --$MODE $TP --android-skip-build-dependency-validation > attempt.log 2>&1 && ok=1
+            cat attempt.log >> ../build.log
+            [ "$ok" = 1 ] && break
+            grep -qE "429|Too Many Requests|Connection timed out" attempt.log || break
+            echo "Gagal karena jaringan/rate limit. Coba lagi ke-$attempt..." >> ../build.log
+            sleep $((60 * attempt))
+          done
+          [ "$ok" = 1 ]
+
+      - name: Upload APK ke release
+        if: success()
+        run: |
+          APK=$(find webapp/build -path "*outputs/flutter-apk*" -name "*.apk" | head -1)
+          cp "$APK" app.apk
+          gh release upload "$TAG" app.apk --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Lapor gagal
+        if: failure()
+        run: |
+          [ -s build.log ] || echo "Tidak ada log: build gagal sebelum tahap build" > build.log
+          cp build.log build-log.txt
+          echo "Build gagal. Lihat build-log.txt" > build-failed.txt
+          gh release upload "$TAG" build-failed.txt build-log.txt --clobber --repo "$GITHUB_REPOSITORY"
