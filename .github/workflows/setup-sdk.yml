@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: all atau daftar module dipisah koma (flutter,sdk,native,java,kotlin)
+        description: all atau daftar module dipisah koma (flutter,sdk,native,java,kotlin,webview)
         required: false
         default: all
         type: string
@@ -145,6 +145,57 @@ jobs:
         run: |
           cp java.log eror-java.txt
           gh release upload "$TAG" eror-java.txt --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: WebView Android template
+        if: always() && (inputs.only == 'all' || contains(inputs.only, 'webview'))
+        id: webview
+        shell: bash
+        run: |
+          set -euo pipefail
+          T="$HOME/.xy-webview-template"
+          mkdir -p "$T/app/src/main/java/com/murbase/webview" "$T/app/src/main/assets" "$T/app/src/main/res/mipmap-mdpi" "$T/app/src/main/res/mipmap-hdpi" "$T/app/src/main/res/mipmap-xhdpi" "$T/app/src/main/res/mipmap-xxhdpi" "$T/app/src/main/res/mipmap-xxxhdpi"
+          cat > "$T/settings.gradle.kts" <<'KTS'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = "MurbaseWebView"
+          include(":app")
+          KTS
+          echo 'plugins { id("com.android.application") version "8.7.3" apply false }' > "$T/build.gradle.kts"
+          cat > "$T/app/build.gradle.kts" <<'KTS'
+          plugins { id("com.android.application") }
+          android {
+              namespace = "com.murbase.webview"
+              compileSdk = 35
+              buildToolsVersion = "35.0.0"
+              defaultConfig { applicationId = "com.murbase.webview"; minSdk = 23; targetSdk = 35; versionCode = 1; versionName = "1.0" }
+              buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("debug") } }
+          }
+          KTS
+          cat > "$T/app/src/main/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.INTERNET"/><application android:label="__APP_NAME__" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:usesCleartextTraffic="true" android:icon="@mipmap/ic_launcher"><activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>
+          XML
+          cat > "$T/app/src/main/java/com/murbase/webview/MainActivity.java" <<'JAVA'
+          package __PACKAGE__;
+          import android.app.Activity; import android.os.Bundle; import android.webkit.WebView; import android.webkit.WebSettings;
+          public class MainActivity extends Activity { @Override public void onCreate(Bundle state) { super.onCreate(state); WebView web=new WebView(this); WebSettings settings=web.getSettings(); settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true); settings.setAllowFileAccess(true); setContentView(web); __LOAD__ } }
+          JAVA
+          mkdir -p "$HOME/module-markers/webview"
+          echo 'Murbase WebView template v1' > "$HOME/module-markers/webview/template.txt"
+
+      - name: Simpan module WebView Template
+        if: steps.webview.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.xy-webview-template
+            ~/module-markers/webview
+          key: webview-template-v1
+
+      - name: Error WebView Template (kirim log)
+        if: always() && steps.webview.outcome == 'failure'
+        run: |
+          echo 'Gagal menyiapkan template WebView' > eror-webview.txt
+          gh release upload "$TAG" eror-webview.txt --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Gradle deps (Kotlin + AGP, isi cache)
         id: kotlin
