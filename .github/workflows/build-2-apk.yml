@@ -35,7 +35,27 @@ jobs:
           curl -fL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$ASSET_URL" -o project.zip
 
       - name: Extract
-        run: unzip -q project.zip -d app
+        run: |
+          python3 - <<'PY'
+          import os, zipfile
+          os.makedirs('app', exist_ok=True)
+          with zipfile.ZipFile('project.zip') as z:
+              root = os.path.realpath('app')
+              for item in z.infolist():
+                  name = item.filename.replace('\\', '/')
+                  if name.startswith('/') or '..' in name.split('/'):
+                      raise SystemExit('ZIP ditolak: path tidak aman')
+                  target = os.path.realpath(os.path.join(root, name))
+                  if target != root and not target.startswith(root + os.sep):
+                      raise SystemExit('ZIP ditolak: path keluar folder')
+                  if item.is_dir(): os.makedirs(target, exist_ok=True); continue
+                  os.makedirs(os.path.dirname(target), exist_ok=True)
+                  with z.open(item) as r, open(target, 'wb') as w:
+                      while True:
+                          data = r.read(1024 * 1024)
+                          if not data: break
+                          w.write(data)
+          PY
 
       - name: Kosongkan disk
         run: |
@@ -57,14 +77,14 @@ jobs:
           path: |
             /usr/local/lib/android/sdk/platforms/android-35
             /usr/local/lib/android/sdk/build-tools/35.0.0
-          key: android-native-35-v1
+          key: android-native-35-v2
           fail-on-cache-miss: false
 
-      - name: Restore Gradle deps (gradle-deps-v1)
+      - name: Restore Gradle deps (gradle-deps-v2)
         uses: actions/cache/restore@v4
         with:
           path: ~/.gradle/caches/modules-2
-          key: gradle-deps-v1
+          key: gradle-deps-v2
           fail-on-cache-miss: false
 
       - name: Cek module di cache
